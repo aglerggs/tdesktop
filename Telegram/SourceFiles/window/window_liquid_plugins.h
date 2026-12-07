@@ -38,6 +38,9 @@ void SaveChatToFile(
 	not_null<SessionController*> controller,
 	not_null<History*> history);
 
+// The chat or the message forbids copying: no fork tool may copy it out.
+[[nodiscard]] bool ContentProtected(not_null<const HistoryItem*> item);
+
 // Forward Pro: send a copy of a message from another logged-in account.
 [[nodiscard]] bool CanForwardFromOtherAccount(
 	not_null<SessionController*> controller,

@@ -453,7 +453,8 @@ bool CanConvertMessage(not_null<HistoryItem*> item) {
 	const auto document = media ? media->document() : nullptr;
 	return document
 		&& (document->isVideoFile() || document->isAnimation())
-		&& !document->isVideoMessage();
+		&& !document->isVideoMessage()
+		&& !ContentProtected(item);
 }
 
 void ConvertMessage(

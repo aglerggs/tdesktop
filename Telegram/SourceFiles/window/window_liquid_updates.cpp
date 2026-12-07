@@ -41,6 +41,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_settings.h"
 
 #include <QtCore/QCoreApplication>
+#include <QtCore/QCryptographicHash>
 #include <QtCore/QDateTime>
 #include <QtCore/QDir>
 #include <QtCore/QDirIterator>
@@ -49,10 +50,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
+#include <QtCore/QRegularExpression>
 #include <QtNetwork/QNetworkAccessManager>
 #include <QtNetwork/QNetworkProxy>
 #include <QtNetwork/QNetworkReply>
 #include <QtNetwork/QNetworkRequest>
+
+#include <openssl/evp.h>
 
 namespace Window::Liquid {
 namespace {
@@ -244,8 +248,56 @@ void InstallAndRestart(
 	Core::Restart();
 }
 
+// Ed25519 public key of the releases (hex, 32 bytes). The CI signs
+// "aglergram-update\n<tag>\n<sha256 of the exe>\n" with the private key
+// from the AGLERGRAM_UPDATE_KEY secret and uploads it as aglergram.exe.sig.
+// While the key is empty updates are installed without the check.
+constexpr auto kUpdatePublicKey = "";
+
+[[nodiscard]] bool UpdateSigningEnabled() {
+	return std::strlen(kUpdatePublicKey) == 64;
+}
+
+[[nodiscard]] bool VerifyUpdate(
+		const QString &tag,
+		const QByteArray &exe,
+		const QByteArray &signature) {
+	const auto key = QByteArray::fromHex(QByteArray(kUpdatePublicKey));
+	if (key.size() != 32 || signature.size() != 64) {
+		return false;
+	}
+	const auto message = QByteArray("aglergram-update\n")
+		+ tag.toUtf8()
+		+ '\n'
+		+ QCryptographicHash::hash(exe, QCryptographicHash::Sha256).toHex()
+		+ '\n';
+	const auto pkey = EVP_PKEY_new_raw_public_key(
+		EVP_PKEY_ED25519,
+		nullptr,
+		reinterpret_cast<const unsigned char*>(key.constData()),
+		key.size());
+	if (!pkey) {
+		return false;
+	}
+	const auto context = EVP_MD_CTX_new();
+	auto result = false;
+	if (context
+		&& EVP_DigestVerifyInit(context, nullptr, nullptr, nullptr, pkey) == 1) {
+		result = (EVP_DigestVerify(
+			context,
+			reinterpret_cast<const unsigned char*>(signature.constData()),
+			signature.size(),
+			reinterpret_cast<const unsigned char*>(message.constData()),
+			message.size()) == 1);
+	}
+	EVP_MD_CTX_free(context);
+	EVP_PKEY_free(pkey);
+	return result;
+}
+
 void DownloadUpdate(
 		not_null<SessionController*> controller,
+		const QString &tag,
 		const QString &url) {
 	controller->showToast(u"Скачиваю обновление…"_q);
 	auto request = QNetworkRequest(QUrl(url));
@@ -269,12 +321,36 @@ void DownloadUpdate(
 			strong->showToast(u"Скачанный файл повреждён"_q);
 			return;
 		}
-		InstallAndRestart(strong, bytes);
+		if (!UpdateSigningEnabled()) {
+			InstallAndRestart(strong, bytes);
+			return;
+		}
+		auto signatureRequest = QNetworkRequest(QUrl(url + u".sig"_q));
+		signatureRequest.setAttribute(
+			QNetworkRequest::RedirectPolicyAttribute,
+			QNetworkRequest::NoLessSafeRedirectPolicy);
+		Fetch(signatureRequest, [=](QNetworkReply *reply) {
+			const auto strong = weak.get();
+			if (!strong) {
+				return;
+			}
+			const auto signature = reply->readAll();
+			if (reply->error() != QNetworkReply::NoError
+				|| !VerifyUpdate(tag, bytes, signature)) {
+				LOG(("aglergram: update signature check failed for %1"
+					).arg(tag));
+				strong->showToast(u"Обновление не прошло проверку подписи "
+					"и не будет установлено"_q);
+				return;
+			}
+			InstallAndRestart(strong, bytes);
+		});
 	});
 }
 
 void ShowUpdateBox(
 		not_null<SessionController*> controller,
+		const QString &tag,
 		const QString &version,
 		const QString &notes,
 		const QString &url) {
@@ -287,7 +363,7 @@ void ShowUpdateBox(
 			st::boxLabel));
 		box->addButton(rpl::single(u"Обновить"_q), [=] {
 			box->closeBox();
-			DownloadUpdate(controller, url);
+			DownloadUpdate(controller, tag, url);
 		});
 		box->addButton(rpl::single(u"Позже"_q), [=] { box->closeBox(); });
 	}));
@@ -680,7 +756,10 @@ void ShowFoundUpdate(
 		const QString &tag,
 		const QString &notes,
 		const QString &url) {
-	if (tag.isEmpty() || url.isEmpty() || !Newer(tag, CurrentVersion())) {
+	if (tag.isEmpty()
+		|| url.isEmpty()
+		|| !tag.startsWith(QString::fromLatin1(kTagPrefix))
+		|| !Newer(tag, CurrentVersion())) {
 		if (manual) {
 			controller->showToast(u"У тебя последняя версия "_q + CurrentVersion());
 		}
@@ -688,6 +767,7 @@ void ShowFoundUpdate(
 	}
 	ShowUpdateBox(
 		controller,
+		tag,
 		tag.mid(int(strlen(kTagPrefix))),
 		notes,
 		url);
@@ -754,7 +834,7 @@ void CheckForUpdates(not_null<SessionController*> controller, bool manual) {
 		auto url = QString();
 		for (const auto value : object.value(u"assets"_q).toArray()) {
 			const auto asset = value.toObject();
-			if (asset.value(u"name"_q).toString().endsWith(u".exe"_q)) {
+			if (asset.value(u"name"_q).toString() == u"aglergram.exe"_q) {
 				url = asset.value(u"browser_download_url"_q).toString();
 			}
 		}
@@ -807,6 +887,31 @@ void ExportBackup(not_null<SessionController*> controller) {
 		});
 }
 
+namespace {
+
+// Only the fork's own files may come back from a backup: anything else
+// (other tdata files, paths with "..", drive letters) is skipped.
+[[nodiscard]] bool AllowedBackupKey(const QString &relative) {
+	if (relative.isEmpty()
+		|| relative.contains('\\')
+		|| relative.contains(':')
+		|| QDir::isAbsolutePath(relative)
+		|| QDir::cleanPath(relative) != relative) {
+		return false;
+	}
+	static const auto exact = QStringList{
+		u"liquid_store.json"_q,
+		u"liquid_glass.json"_q,
+		u"saved_deleted.json"_q,
+	};
+	static const auto nested = QRegularExpression(
+		u"^(saved_deleted/\\d{1,20}/\\d{1,20}\\.(json|bin)"
+		"|liquid_ocr/\\d{1,20}_\\d{1,20}\\.json)$"_q);
+	return exact.contains(relative) || nested.match(relative).hasMatch();
+}
+
+} // namespace
+
 void ImportBackup(not_null<SessionController*> controller) {
 	const auto weak = base::make_weak(controller);
 	FileDialog::GetOpenPath(
@@ -827,7 +932,7 @@ void ImportBackup(not_null<SessionController*> controller) {
 			auto restored = 0;
 			for (auto i = files.begin(); i != files.end(); ++i) {
 				const auto relative = i.key();
-				if (relative.contains(u".."_q) || QDir::isAbsolutePath(relative)) {
+				if (!AllowedBackupKey(relative)) {
 					continue;
 				}
 				const auto path = folder + relative;

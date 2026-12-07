@@ -26,9 +26,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_boxes.h"
 #include "styles/style_layers.h"
 
+#include <QtCore/QCryptographicHash>
+#include <QtCore/QDateTime>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
+#include <QtCore/QJsonObject>
 #include <QtCore/QJsonValue>
 #include <QtCore/QProcess>
 #include <QtCore/QRegularExpression>
@@ -89,8 +92,95 @@ struct Model {
 	return Folder() + u"ggml-"_q + name + u".bin"_q;
 }
 
+// Hashes of the files Whisper installed. A program or library that is
+// not on the list, or was changed after the install, is not started.
+constexpr auto kFilesKey = "whisperFiles";
+
+[[nodiscard]] bool Tracked(const QString &name) {
+	const auto lower = name.toLower();
+	return lower.endsWith(u".exe"_q)
+		|| lower.endsWith(u".dll"_q)
+		|| (lower.startsWith(u"ggml-"_q) && lower.endsWith(u".bin"_q));
+}
+
+[[nodiscard]] QString FileHash(const QString &path) {
+	auto file = QFile(path);
+	if (!file.open(QIODevice::ReadOnly)) {
+		return QString();
+	}
+	auto hash = QCryptographicHash(QCryptographicHash::Sha256);
+	if (!hash.addData(&file)) {
+		return QString();
+	}
+	return QString::fromLatin1(hash.result().toHex());
+}
+
+void RememberFiles() {
+	auto object = QJsonObject();
+	const auto list = QDir(Folder()).entryInfoList(QDir::Files);
+	for (const auto &info : list) {
+		if (Tracked(info.fileName())) {
+			object.insert(info.fileName(), FileHash(info.absoluteFilePath()));
+		}
+	}
+	Data::LiquidStore::SetValue(QString::fromLatin1(kFilesKey), object);
+}
+
+[[nodiscard]] bool FilesIntact() {
+	// Hashing ~500 MB each time is slow: a file unchanged since the last
+	// check (same size and time) is trusted for this run.
+	static auto checked = base::flat_map<QString, QString>();
+	const auto known = Data::LiquidStore::Value(
+		QString::fromLatin1(kFilesKey)).toObject();
+	if (known.isEmpty()) {
+		return false;
+	}
+	const auto list = QDir(Folder()).entryInfoList(QDir::Files);
+	for (const auto &info : list) {
+		const auto name = info.fileName();
+		const auto lower = name.toLower();
+		const auto code = lower.endsWith(u".exe"_q)
+			|| lower.endsWith(u".dll"_q);
+		if (!Tracked(name)) {
+			continue;
+		} else if (!known.contains(name)) {
+			if (code) {
+				return false;
+			}
+			continue;
+		}
+		const auto expected = known.value(name).toString();
+		const auto stamp = QString::number(info.size())
+			+ ':'
+			+ QString::number(info.lastModified().toMSecsSinceEpoch())
+			+ ':'
+			+ expected;
+		if (checked.value(name) == stamp) {
+			continue;
+		} else if (FileHash(info.absoluteFilePath()) != expected) {
+			return false;
+		}
+		checked[name] = stamp;
+	}
+	return true;
+}
+
+// Removes programs and libraries the fork did not install.
+void ClearUntrusted() {
+	const auto list = QDir(Folder()).entryInfoList(QDir::Files);
+	for (const auto &info : list) {
+		const auto lower = info.fileName().toLower();
+		if (lower.endsWith(u".exe"_q) || lower.endsWith(u".dll"_q)) {
+			QFile::remove(info.absoluteFilePath());
+		}
+	}
+	Data::LiquidStore::SetValue(QString::fromLatin1(kFilesKey), QJsonValue());
+}
+
 [[nodiscard]] bool Ready() {
-	return QFile::exists(ProgramPath()) && QFile::exists(ModelPath(ModelName()));
+	return QFile::exists(ProgramPath())
+		&& QFile::exists(ModelPath(ModelName()))
+		&& FilesIntact();
 }
 
 [[nodiscard]] QNetworkAccessManager &Network() {
@@ -199,6 +289,10 @@ void Install(
 	}
 	state.downloading = true;
 	Data::LiquidStore::SetValue(QString::fromLatin1(kModelKey), model);
+	QDir().mkpath(Folder());
+	if (!FilesIntact()) {
+		ClearUntrusted();
+	}
 	const auto weak = base::make_weak(controller);
 	const auto label = std::make_shared<QPointer<Ui::FlatLabel>>();
 	controller->show(Box([=](not_null<Ui::GenericBox*> box) {
@@ -235,11 +329,15 @@ void Install(
 				+ u" МБ"_q);
 		};
 	};
+	const auto finish = [=] {
+		RememberFiles();
+		Current().downloading = false;
+		show(u"Готово ✅"_q);
+		done();
+	};
 	const auto modelStep = [=] {
 		if (QFile::exists(ModelPath(model))) {
-			Current().downloading = false;
-			show(u"Готово ✅"_q);
-			done();
+			finish();
 			return;
 		}
 		Download(
@@ -251,9 +349,7 @@ void Install(
 					fail(u"Не удалось скачать модель Whisper"_q);
 					return;
 				}
-				Current().downloading = false;
-				show(u"Готово ✅"_q);
-				done();
+				finish();
 			});
 	};
 	if (QFile::exists(ProgramPath())) {
@@ -454,7 +550,8 @@ bool CanTranscribeLocally(not_null<HistoryItem*> item) {
 	const auto media = item->media();
 	const auto document = media ? media->document() : nullptr;
 	return document
-		&& (document->isVoiceMessage() || document->isVideoMessage());
+		&& (document->isVoiceMessage() || document->isVideoMessage())
+		&& !item->forbidsSaving();
 }
 
 void TranscribeLocally(

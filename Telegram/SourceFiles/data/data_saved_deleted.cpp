@@ -16,6 +16,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_item.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
+#include "storage/details/storage_file_utilities.h"
+#include "storage/serialize_common.h"
+#include "storage/storage_account.h"
 #include "ui/layers/generic_box.h"
 #include "ui/widgets/labels.h"
 #include "ui/widgets/buttons.h"
@@ -47,13 +50,25 @@ base::flat_set<FullMsgId> Marked;
 	return Folder + u"saved_deleted.json"_q;
 }
 
-[[nodiscard]] QString ChatPath(not_null<Main::Session*> session, PeerId peer) {
+[[nodiscard]] QString ChatBase(not_null<Main::Session*> session, PeerId peer) {
 	return Folder
 		+ u"saved_deleted/"_q
 		+ QString::number(session->userId().bare)
 		+ '/'
-		+ QString::number(peer.value)
-		+ u".json"_q;
+		+ QString::number(peer.value);
+}
+
+// Kept messages are encrypted with the account's local key, the same way
+// tdata stores the rest of the chats: the file is unreadable without it.
+[[nodiscard]] QString ChatPath(not_null<Main::Session*> session, PeerId peer) {
+	return ChatBase(session, peer) + u".bin"_q;
+}
+
+// Before 0.10a the files were plain JSON.
+[[nodiscard]] QString LegacyChatPath(
+		not_null<Main::Session*> session,
+		PeerId peer) {
+	return ChatBase(session, peer) + u".json"_q;
 }
 
 [[nodiscard]] QJsonObject ReadJson(const QString &path) {
@@ -70,6 +85,58 @@ void WriteJson(const QString &path, const QJsonObject &object) {
 	if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
 		file.write(QJsonDocument(object).toJson(QJsonDocument::Compact));
 	}
+}
+
+bool WriteChat(
+		not_null<Main::Session*> session,
+		PeerId peer,
+		const QJsonObject &object) {
+	const auto key = session->local().peekLegacyLocalKey();
+	if (!key) {
+		return false;
+	}
+	const auto json = QJsonDocument(object).toJson(QJsonDocument::Compact);
+	auto data = Storage::details::EncryptedDescriptor(
+		Serialize::bytearraySize(json));
+	data.stream << json;
+	const auto encrypted = Storage::details::PrepareEncrypted(data, key);
+	const auto path = ChatPath(session, peer);
+	QDir().mkpath(QFileInfo(path).absolutePath());
+	auto file = QFile(path);
+	if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+		return false;
+	}
+	return file.write(encrypted) == encrypted.size();
+}
+
+[[nodiscard]] QJsonObject ReadChat(
+		not_null<Main::Session*> session,
+		PeerId peer) {
+	const auto key = session->local().peekLegacyLocalKey();
+	auto file = QFile(ChatPath(session, peer));
+	if (key && file.open(QIODevice::ReadOnly)) {
+		const auto encrypted = file.readAll();
+		file.close();
+		auto data = Storage::details::EncryptedDescriptor();
+		if (Storage::details::DecryptLocal(data, encrypted, key)) {
+			auto json = QByteArray();
+			data.stream >> json;
+			if (data.stream.status() == QDataStream::Ok) {
+				return QJsonDocument::fromJson(json).object();
+			}
+		}
+		return QJsonObject();
+	}
+	// Move an old plain file into the encrypted one.
+	const auto legacy = LegacyChatPath(session, peer);
+	if (!QFile::exists(legacy)) {
+		return QJsonObject();
+	}
+	const auto result = ReadJson(legacy);
+	if (WriteChat(session, peer, result)) {
+		QFile::remove(legacy);
+	}
+	return result;
 }
 
 [[nodiscard]] QString ItemText(not_null<HistoryItem*> item) {
@@ -95,6 +162,9 @@ void WriteJson(const QString &path, const QJsonObject &object) {
 	if (entry.out) {
 		result.insert(u"out"_q, true);
 	}
+	if (entry.noforwards) {
+		result.insert(u"nf"_q, true);
+	}
 	return result;
 }
 
@@ -107,6 +177,7 @@ void WriteJson(const QString &path, const QJsonObject &object) {
 		.text = object.value(u"text"_q).toString(),
 		.fromId = object.value(u"from"_q).toString().toULongLong(),
 		.out = object.value(u"out"_q).toBool(),
+		.noforwards = object.value(u"nf"_q).toBool(),
 	};
 }
 
@@ -191,15 +262,14 @@ void Append(
 		PeerId peer,
 		const QString &key,
 		const Entry &entry) {
-	const auto path = ChatPath(session, peer);
-	auto object = ReadJson(path);
+	auto object = ReadChat(session, peer);
 	auto list = object.value(key).toArray();
 	list.append(Serialize(entry));
 	while (list.size() > kMaxEntriesPerChat) {
 		list.removeFirst();
 	}
 	object.insert(key, list);
-	WriteJson(path, object);
+	WriteChat(session, peer, object);
 	DeletedCache.remove(CacheKey(session, peer));
 	EditsCountCache.remove(CacheKey(session, peer));
 }
@@ -210,7 +280,7 @@ void Append(
 		const QString &key,
 		MsgId onlyId = 0) {
 	auto result = std::vector<Entry>();
-	const auto list = ReadJson(ChatPath(session, peer)).value(key).toArray();
+	const auto list = ReadChat(session, peer).value(key).toArray();
 	for (const auto &value : list) {
 		auto entry = Deserialize(value.toObject());
 		if (!onlyId || entry.id == onlyId) {
@@ -313,6 +383,8 @@ void Keep(not_null<HistoryItem*> item) {
 		.text = ItemText(item),
 		.fromId = item->from()->id.value,
 		.out = item->out(),
+		.noforwards = item->forbidsForward()
+			|| !item->history()->peer->allowsForwarding(),
 	});
 	Marked.emplace(item->fullId());
 }
@@ -325,7 +397,10 @@ void RememberEdit(
 		not_null<HistoryItem*> item,
 		const QString &previousText,
 		TimeId previousDate) {
-	if (!Enabled() || !item->isRegular() || item->ttlDestroyAt()) {
+	if (!Enabled()
+		|| !item->isRegular()
+		|| item->ttlDestroyAt()
+		|| item->forbidsSaving()) {
 		return;
 	}
 	Append(&item->history()->session(), item->history()->peer->id, u"edits"_q, {
@@ -384,7 +459,8 @@ QVector<MTPMessage> WithDeleted(
 			? session->userPeerId()
 			: peer->id;
 		const auto flags = Flag::f_from_id
-			| (entry.out ? Flag::f_out : Flag());
+			| (entry.out ? Flag::f_out : Flag())
+			| (entry.noforwards ? Flag::f_noforwards : Flag());
 		added.push_back(MTP_message(
 			MTP_flags(flags),
 			MTP_int(entry.id.bare),

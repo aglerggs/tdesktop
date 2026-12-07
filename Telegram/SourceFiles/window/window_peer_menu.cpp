@@ -1134,7 +1134,8 @@ void Filler::addLiquidFeatures() {
 			Window::Liquid::ShowLocalRenameBox(controller, peer);
 		}, &st::menuIconEdit);
 	}
-	if (Window::Liquid::PluginEnabled(u"chatsaver"_q)) {
+	if (Window::Liquid::PluginEnabled(u"chatsaver"_q)
+		&& peer->allowsForwarding()) {
 		_addAction(u"💾 Сохранить чат в файл"_q, [=] {
 			Window::Liquid::SaveChatToFile(controller, history);
 		}, &st::menuIconDownload);
@@ -1142,12 +1143,14 @@ void Filler::addLiquidFeatures() {
 	if (!peer->isSelf()) {
 		if (Data::LiquidStore::IsHiddenChat(&peer->session(), peer->id)) {
 			_addAction(u"Вернуть в список чатов"_q, [=] {
-				Data::LiquidStore::SetHiddenChat(
-					&peer->session(),
-					peer->id,
-					false);
-				history->updateChatListExistence();
-				controller->showToast(u"Чат снова в списке"_q);
+				Window::Liquid::AskPin(controller, u"🙈 Вернуть чат"_q, [=] {
+					Data::LiquidStore::SetHiddenChat(
+						&peer->session(),
+						peer->id,
+						false);
+					history->updateChatListExistence();
+					controller->showToast(u"Чат снова в списке"_q);
+				});
 			}, &st::menuIconUnarchive);
 		} else if (Window::Liquid::PluginEnabled(u"hidden"_q)) {
 			_addAction(u"Скрыть чат 🙈"_q, [=] {

@@ -65,6 +65,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtCore/QDateTime>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
+#include <QtCore/QFileInfo>
 #include <QtCore/QJsonObject>
 #include <QtCore/QTextStream>
 
@@ -223,6 +224,10 @@ void RequestSaved(const std::shared_ptr<SaveState> &state) {
 		if (list) {
 			for (const auto &message : *list) {
 				message.match([&](const MTPDmessage &data) {
+					if (data.is_noforwards()) {
+						lowest = data.vid().v;
+						return;
+					}
 					auto saved = SavedMessage{
 						.id = data.vid().v,
 						.date = data.vdate().v,
@@ -313,6 +318,27 @@ void RequestSaved(const std::shared_ptr<SaveState> &state) {
 	return result;
 }
 
+// The name comes from the sender: keep only a plain file name in it.
+[[nodiscard]] QString SafeFileName(QString name) {
+	name.replace('\\', '/');
+	name = name.mid(name.lastIndexOf('/') + 1);
+	static const auto bad = QRegularExpression(
+		u"[\\x00-\\x1f:*?\"<>|]"_q);
+	name.replace(bad, u"_"_q);
+	while (!name.isEmpty()
+		&& (name.front() == '.' || name.front() == ' ')) {
+		name.remove(0, 1);
+	}
+	while (!name.isEmpty()
+		&& (name.back() == '.' || name.back() == ' ')) {
+		name.chop(1);
+	}
+	if (name.isEmpty()) {
+		name = u"file"_q;
+	}
+	return (name.size() > 120) ? name.right(120) : name;
+}
+
 // A local copy of the media, empty when it is not downloaded yet.
 [[nodiscard]] QString LocalMediaPath(not_null<HistoryItem*> item) {
 	const auto media = item->media();
@@ -329,10 +355,7 @@ void RequestSaved(const std::shared_ptr<SaveState> &state) {
 			document->save(item->fullId(), QString());
 			return QString();
 		}
-		auto name = document->filename();
-		if (name.isEmpty()) {
-			name = u"file"_q;
-		}
+		const auto name = SafeFileName(document->filename());
 		const auto target = QDir::tempPath()
 			+ u"/aglergram_fwd_"_q
 			+ QString::number(base::RandomValue<uint32>(), 16)
@@ -395,6 +418,12 @@ void SendCopy(
 			SendMediaType::File,
 			nullptr,
 			action);
+		if (QFileInfo(path).fileName().startsWith(u"aglergram_fwd_"_q)) {
+			// The temporary copy is read during upload, removed later.
+			base::call_delayed(10 * 60 * crl::time(1000), [=] {
+				QFile::remove(path);
+			});
+		}
 	} else if (!text.text.isEmpty()) {
 		auto message = Api::MessageToSend(action);
 		message.textWithTags = std::move(text);
@@ -896,11 +925,18 @@ void SaveChatToFile(
 	}));
 }
 
+bool ContentProtected(not_null<const HistoryItem*> item) {
+	return item->forbidsForward()
+		|| item->forbidsSaving()
+		|| !item->history()->peer->allowsForwarding();
+}
+
 bool CanForwardFromOtherAccount(
 		not_null<SessionController*> controller,
 		not_null<HistoryItem*> item) {
 	return PluginEnabled(u"forwardpro"_q)
 		&& !item->isService()
+		&& !ContentProtected(item)
 		&& !OtherSessions(&controller->session()).empty();
 }
 

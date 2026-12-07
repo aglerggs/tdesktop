@@ -118,8 +118,12 @@ void ShowReminder(const Data::LiquidStore::Reminder &reminder) {
 	}
 	const auto peerId = reminder.peer;
 	const auto msgId = reminder.msg;
-	const auto title = reminder.title;
-	const auto preview = reminder.preview;
+	// A reminder in a hidden chat does not show the chat or the text.
+	const auto hidden = Data::LiquidStore::IsHiddenChat(session, peerId);
+	const auto title = hidden ? u"🙈 Скрытый чат"_q : reminder.title;
+	const auto preview = hidden
+		? u"Пора вернуться к сообщению."_q
+		: reminder.preview;
 	controller->show(Box([=](not_null<Ui::GenericBox*> box) {
 		box->setTitle(rpl::single(u"Напоминание"_q));
 		box->addRow(object_ptr<Ui::FlatLabel>(
@@ -132,11 +136,18 @@ void ShowReminder(const Data::LiquidStore::Reminder &reminder) {
 			st::boxLabel));
 		box->addButton(rpl::single(u"Открыть"_q), [=] {
 			box->closeBox();
-			if (const auto peer = session->data().peerLoaded(peerId)) {
-				controller->showPeerHistory(
-					peer,
-					SectionShow::Way::Forward,
-					msgId);
+			const auto open = [=] {
+				if (const auto peer = session->data().peerLoaded(peerId)) {
+					controller->showPeerHistory(
+						peer,
+						SectionShow::Way::Forward,
+						msgId);
+				}
+			};
+			if (hidden) {
+				AskPin(controller, u"🙈 Скрытый чат"_q, open);
+			} else {
+				open();
 			}
 		});
 		box->addButton(rpl::single(u"Закрыть"_q), [=] {
@@ -692,7 +703,9 @@ void ShowPhotoTextSearch(
 			const auto item = (*v)->data();
 			const auto media = item->media();
 			const auto photo = media ? media->photo() : nullptr;
-			if (!photo || state->texts.contains(item->id)) {
+			if (!photo
+				|| ContentProtected(item)
+				|| state->texts.contains(item->id)) {
 				continue;
 			} else if (int(state->waiting.size()) >= kOcrScanLimit) {
 				break;
@@ -862,7 +875,10 @@ void FillMessageMenu(
 	if (selected.empty() && item && item->isRegular()) {
 		selected.push_back(item);
 	}
-	if (!selected.empty()) {
+	const auto anyProtected = ranges::any_of(
+		selected,
+		[](not_null<HistoryItem*> i) { return ContentProtected(i); });
+	if (!selected.empty() && !anyProtected) {
 		const auto items = selected;
 		menu->addAction(u"Цитата картинкой"_q, [=] {
 			auto sorted = items;

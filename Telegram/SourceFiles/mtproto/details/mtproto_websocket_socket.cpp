@@ -119,7 +119,7 @@ void WebSocketSocket::startAttempt() {
 
 	_socket = std::make_unique<QSslSocket>();
 	_socket->moveToThread(QObject::thread());
-	_socket->setProxy(QNetworkProxy::NoProxy);
+	_socket->setProxy(QNetworkProxy::DefaultProxy);
 	_socket->setSocketOption(QAbstractSocket::LowDelayOption, 1);
 	if (_protocolForFiles) {
 		_socket->setSocketOption(

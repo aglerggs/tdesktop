@@ -35,7 +35,7 @@ on:
         default: Release
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: liquid-glass-windows-${{ github.ref }}
@@ -69,8 +69,9 @@ jobs:
         run: echo "REPO_NAME=${GITHUB_REPOSITORY##*/}" >> $GITHUB_ENV
 
       - name: Clone.
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
           submodules: recursive
           path: ${{ env.TBUILD }}\${{ env.REPO_NAME }}
 
@@ -143,7 +144,7 @@ jobs:
           }
           Write-Host 'ATL is installed.'
 
-      - uses: Eden-CI/msvc-dev-cmd@master
+      - uses: Eden-CI/msvc-dev-cmd@1bd71f95d6f3d1b2b3395b335cc63bcdc90cf223 # master
         name: Native Tools Command Prompt.
         with:
           arch: x64
@@ -157,7 +158,7 @@ jobs:
 
       - name: Restore ThirdParty.
         id: restore-third-party
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ env.TBUILD }}\ThirdParty
           key: win64-${{ env.CONFIGURATION }}-third-party-${{ env.CACHE_KEY }}
@@ -165,7 +166,7 @@ jobs:
 
       - name: Restore libraries.
         id: restore-libs
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ${{ env.LibrariesPath }}\*
@@ -180,7 +181,7 @@ jobs:
 
       - name: Restore Qt.
         id: restore-qt
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ${{ env.LibrariesPath }}\[qQ]t[_-]*
@@ -283,14 +284,14 @@ jobs:
 
       - name: Save ThirdParty.
         if: always() && steps.restore-third-party.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ env.TBUILD }}\ThirdParty
           key: win64-${{ env.CONFIGURATION }}-third-party-${{ env.CACHE_KEY }}
 
       - name: Save libraries.
         if: always() && env.LIBS_BEFORE != env.LIBS_AFTER
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ${{ env.LibrariesPath }}\*
@@ -302,7 +303,7 @@ jobs:
 
       - name: Save Qt.
         if: always() && env.QT_BEFORE != env.QT_AFTER
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ${{ env.LibrariesPath }}\[qQ]t[_-]*
@@ -333,7 +334,7 @@ jobs:
       - name: Enlarge the page file.
         # The parallel MSVC build with precompiled headers runs out of
         # memory on the runner ("compiler is out of heap space").
-        uses: al-cheb/configure-pagefile-action@v1.4
+        uses: al-cheb/configure-pagefile-action@a3b6ebd6b634da88790d9c58d4b37a7f4a7b8708 # v1.4
         with:
           minimum-size: 16GB
           maximum-size: 32GB
@@ -360,7 +361,7 @@ jobs:
           mkdir artifact
           move %OUT%\Telegram.exe artifact\aglergram.exe
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         name: Upload artifact.
         with:
           name: aglergram-win64-${{ env.CONFIGURATION }}
@@ -368,25 +369,53 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Publish the release.
-        # One release per patch notes version, the app updates itself from it.
-        if: env.CONFIGURATION == 'Release' && github.ref == 'refs/heads/liquid-glass'
-        shell: pwsh
+  release:
+    # A separate job with write access: the long build above has none.
+    name: Publish the release
+    needs: windows
+    if: (inputs.configuration || 'Release') == 'Release' && github.ref == 'refs/heads/liquid-glass'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Patch notes.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: Telegram/Resources/liquid/patches.json
+          sparse-checkout-cone-mode: false
+
+      - name: Download the build.
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: aglergram-win64-Release
+          path: artifact
+
+      - name: Sign and publish.
         env:
           GH_TOKEN: ${{ github.token }}
+          UPDATE_KEY: ${{ secrets.AGLERGRAM_UPDATE_KEY }}
         run: |
-          $patches = Get-Content "$env:TBUILD\$env:REPO_NAME\Telegram\Resources\liquid\patches.json" -Raw -Encoding UTF8 | ConvertFrom-Json
-          $latest = $patches.patches[-1]
-          $tag = "aglergram-v$($latest.version)"
-          $notes = "## $($latest.title)`n`n"
-          foreach ($item in $latest.items) {
-            $notes += "$($item.icon) **$($item.title)** — $($item.text)`n`n"
-          }
-          $notes | Out-File -FilePath notes.md -Encoding utf8
-          gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
-          if ($LASTEXITCODE -eq 0) {
-            Write-Host "Release $tag exists, updating the file."
-            gh release upload $tag artifact\aglergram.exe --clobber --repo $env:GITHUB_REPOSITORY
-          } else {
-            gh release create $tag artifact\aglergram.exe --repo $env:GITHUB_REPOSITORY --title "aglergram $($latest.version) — $($latest.title)" --notes-file notes.md --latest
-          }
+          set -euo pipefail
+          patches=Telegram/Resources/liquid/patches.json
+          version=$(jq -r '.patches[-1].version' "$patches")
+          title=$(jq -r '.patches[-1].title' "$patches")
+          tag="aglergram-v$version"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "::error::Release $tag already exists. Add a new version to patches.json."
+            exit 1
+          fi
+          jq -r '.patches[-1] | "## \(.title)\n\n" + ([.items[] | "\(.icon) **\(.title)** — \(.text)\n"] | join("\n"))' "$patches" > notes.md
+          files=(artifact/aglergram.exe)
+          if [ -n "$UPDATE_KEY" ]; then
+            umask 077
+            printf '%s\n' "$UPDATE_KEY" > key.pem
+            hash=$(sha256sum artifact/aglergram.exe | cut -d' ' -f1)
+            printf 'aglergram-update\n%s\n%s\n' "$tag" "$hash" > message.txt
+            openssl pkeyutl -sign -inkey key.pem -rawin -in message.txt -out artifact/aglergram.exe.sig
+            rm -f key.pem
+            files+=(artifact/aglergram.exe.sig)
+          else
+            echo "::warning::AGLERGRAM_UPDATE_KEY is not set, the release is not signed."
+          fi
+          gh release create "$tag" "${files[@]}" --repo "$GITHUB_REPOSITORY" --title "aglergram $version — $title" --notes-file notes.md --latest

@@ -52,6 +52,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_forum.h"
 #include "data/data_forum_icons.h"
 #include "data/data_session.h"
+#include "data/data_liquid_store.h"
 #include "data/data_channel.h"
 #include "data/data_community.h"
 #include "data/data_forum_topic.h"
@@ -4493,8 +4494,19 @@ void InnerWidget::refreshFilterResults() {
 		? QStringList(_filter)
 		: TextUtilities::PrepareSearchWords(_filter);
 	_filterResults.clear();
+	// aglergram: hidden chats are not found by search, only behind the PIN.
+	const auto hidden = [&](Key key) {
+		const auto history = key.owningHistory();
+		return history
+			&& Data::LiquidStore::IsHiddenChat(
+				&session(),
+				history->peer->id);
+	};
 	const auto append = [&](not_null<IndexedList*> list) {
-		const auto results = list->filtered(words);
+		auto results = list->filtered(words);
+		results.erase(ranges::remove_if(results, [&](not_null<Row*> row) {
+			return hidden(row->key());
+		}), end(results));
 		auto top = filteredHeight();
 		auto i = _filterResults.insert(
 			end(_filterResults),
@@ -4522,7 +4534,9 @@ void InnerWidget::refreshFilterResults() {
 		}
 	}
 	for (const auto &[key, row] : _filterResultsGlobal) {
-		if (!ranges::contains(_filterResults, key, &FilterResult::key)) {
+		if (hidden(key)) {
+			continue;
+		} else if (!ranges::contains(_filterResults, key, &FilterResult::key)) {
 			const auto height = filteredHeight();
 			_filterResults.emplace_back(row.get());
 			_filterResults.back().top = height;

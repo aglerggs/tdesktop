@@ -45,6 +45,7 @@ struct Entry {
 	QString text;
 	uint64 fromId = 0;
 	bool out = false;
+	bool noforwards = false;
 };
 
 // Puts the kept deleted messages back into a slice loaded from the server,

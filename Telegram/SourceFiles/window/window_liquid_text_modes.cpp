@@ -484,6 +484,10 @@ TextTransform TransformOutgoing(const QString &text) {
 			} else if (!range.isEmpty()) {
 				till = range.toLongLong();
 			}
+			// Huge numbers would overflow till - from below.
+			constexpr auto kLimit = int64(1'000'000'000'000);
+			from = std::clamp(from, -kLimit, kLimit);
+			till = std::clamp(till, -kLimit, kLimit);
 			if (till < from) {
 				std::swap(from, till);
 			}

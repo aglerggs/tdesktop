@@ -7,6 +7,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "window/window_chat_switch_process.h"
 
+#include "data/data_liquid_store.h"
+#include "history/history.h"
+
 #include "core/application.h"
 #include "core/shortcuts.h"
 #include "data/components/recent_peers.h"
@@ -375,6 +378,11 @@ void ChatSwitchProcess::setupWidget(not_null<Ui::RpWidget*> geometry) {
 
 void ChatSwitchProcess::setupContent(Data::Thread *opened) {
 	_list = _session->recentPeers().collectChatOpenHistory();
+	_list.erase(ranges::remove_if(_list, [&](not_null<Data::Thread*> thread) {
+		return Data::LiquidStore::IsHiddenChat(
+			_session,
+			thread->owningHistory()->peer->id);
+	}), end(_list));
 	if (_list.size() < 2) {
 		return;
 	}

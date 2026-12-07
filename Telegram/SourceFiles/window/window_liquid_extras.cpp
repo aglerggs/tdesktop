@@ -18,6 +18,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "apiwrap.h"
 #include "base/unixtime.h"
 #include "core/application.h"
+#include "data/components/recent_peers.h"
 #include "data/data_chat_filters.h"
 #include "data/data_document.h"
 #include "data/data_drafts.h"
@@ -598,6 +599,11 @@ void ShowBookmarksBox(not_null<SessionController*> controller) {
 				}
 				const auto peer = PeerId(
 					entry.value(u"peer"_q).toString().toULongLong());
+				if (Data::LiquidStore::IsHiddenChat(
+						&controller->session(),
+						peer)) {
+					continue;
+				}
 				const auto msg = MsgId(
 					entry.value(u"msg"_q).toString().toLongLong());
 				const auto label = title
@@ -1047,6 +1053,7 @@ void HideChat(
 	const auto hide = [=] {
 		const auto session = &history->session();
 		Data::LiquidStore::SetHiddenChat(session, history->peer->id, true);
+		session->recentPeers().chatOpenRemove(history);
 		history->updateChatListExistence();
 		if (controller->activeChatCurrent().history() == history) {
 			controller->clearSectionStack();
