@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_main_menu.h"
 
 #include "apiwrap.h"
+#include "base/call_delayed.h"
 #include "base/event_filter.h"
 #include "base/qt_signal_producer.h"
 #include "boxes/about_box.h"
@@ -69,6 +70,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/themes/window_theme.h"
 #include "window/window_controller.h"
 #include "window/window_main_menu_helpers.h"
+#include "window/window_liquid_fun.h"
+#include "window/window_liquid_plugins.h"
 #include "window/window_peer_menu.h"
 #include "window/window_session_controller.h"
 #include "styles/style_chat.h" // popupMenuExpandedSeparator
@@ -377,6 +380,36 @@ MainMenu::MainMenu(
 		_telegram->moveToLeft(st::mainMenuFooterLeft, _footer->height() - st::mainMenuTelegramBottom - _telegram->height());
 		_version->moveToLeft(st::mainMenuFooterLeft, _footer->height() - st::mainMenuVersionBottom - _version->height());
 	}, _footer->lifetime());
+
+	// aglergram: Manta Style above "Telegram Desktop", or to the right of
+	// the labels when the footer is too low.
+	const auto manta = Window::Liquid::CreateMantaButton(_footer, [=] {
+		closeLayer();
+		base::call_delayed(crl::time(350), controller, [=] {
+			Window::Liquid::CastManta(controller);
+		});
+	});
+	Window::Liquid::PluginEnabledValue(
+		u"manta"_q
+	) | rpl::on_next([=](bool enabled) {
+		manta->setVisible(enabled);
+	}, manta->lifetime());
+	rpl::combine(
+		_footer->sizeValue(),
+		_telegram->geometryValue()
+	) | rpl::on_next([=](QSize size, QRect telegram) {
+		const auto skip = st::mainMenuFooterLeft / 3;
+		const auto above = telegram.y() - skip - manta->height();
+		if (above >= skip) {
+			manta->moveToLeft(st::mainMenuFooterLeft - 4, above, size.width());
+		} else {
+			const auto bottom = size.height() - st::mainMenuVersionBottom;
+			manta->moveToLeft(
+				size.width() - st::mainMenuFooterLeft - manta->width(),
+				telegram.y() + (bottom - telegram.y() - manta->height()) / 2,
+				size.width());
+		}
+	}, manta->lifetime());
 
 	rpl::combine(
 		heightValue(),

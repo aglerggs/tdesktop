@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_liquid_extras.h"
 
 #include "window/window_liquid_features.h"
+#include "window/window_liquid_fun.h"
 #include "window/window_liquid_updates.h"
 #include "window/window_liquid_convert.h"
 #include "window/window_liquid_trail.h"
@@ -366,6 +367,18 @@ struct Command {
 	add(u"🖱 След за курсором"_q, u"cursor курсор след мышь trail"_q, [=] {
 		ShowCursorTrailBox(controller);
 	});
+	add(u"🎨 Рисовать на окне"_q, u"draw рисовать рисунок osu осу кисть"_q, [=] {
+		ToggleDrawing(controller);
+	});
+	add(u"🧽 Стереть рисунок"_q, u"erase clear стереть рисунок ластик"_q, [=] {
+		ClearDrawing(controller);
+	});
+	add(u"🌀 Manta Style"_q, u"manta манта иллюзии dota дота"_q, [=] {
+		CastManta(controller);
+	});
+	add(u"🌤 Погода"_q, u"weather погода город прогноз"_q, [=] {
+		ShowWeatherBox(controller);
+	});
 	add(u"✨ Свои команды"_q, u"commands команды точка kawaii"_q, [=] {
 		ShowTextCommandsBox(controller);
 	});
@@ -506,6 +519,7 @@ void StartExtras(not_null<SessionController*> controller) {
 	});
 	StartDaySummary(controller);
 	StartCursorTrail(controller);
+	StartFun(controller);
 
 	static auto started = false;
 	if (started) {

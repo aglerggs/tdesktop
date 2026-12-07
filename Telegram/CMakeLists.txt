@@ -2556,6 +2556,8 @@ PRIVATE
     window/window_liquid_extras.h
     window/window_liquid_features.cpp
     window/window_liquid_features.h
+    window/window_liquid_fun.cpp
+    window/window_liquid_fun.h
     window/window_liquid_text_modes.cpp
     window/window_liquid_text_modes.h
     window/window_liquid_music.cpp

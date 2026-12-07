@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "window/window_liquid_convert.h"
 #include "window/window_liquid_extras.h"
+#include "window/window_liquid_fun.h"
 #include "window/window_liquid_text_modes.h"
 #include "window/window_liquid_trail.h"
 #include "window/window_liquid_updates.h"
@@ -790,6 +791,27 @@ void ShowPluginsBox(not_null<SessionController*> controller) {
 			u"🙈 Скрытые чаты"_q,
 			u"Чаты под PIN, без уведомлений"_q,
 			[](auto c) { ShowHiddenChatsBox(c); },
+		},
+		{
+			u"draw"_q,
+			u"🎨 Рисовалка"_q,
+			u"Как в osu!: Ctrl+Shift+D — рисуешь мышкой прямо поверх окна, "
+				"рисунок остаётся, пока не сотрёшь. ПКМ — отменить штрих, "
+				"Del — стереть всё, Esc — закончить"_q,
+			[](auto c) { ToggleDrawing(c); },
+		},
+		{
+			u"manta"_q,
+			u"🌀 Manta Style"_q,
+			u"Кнопка внизу главного меню: окно раздваивается на три на 15 "
+				"секунд, потом иллюзии исчезают и остаётся оригинал"_q,
+			[](auto c) { CastManta(c); },
+		},
+		{
+			u"weather"_q,
+			u"🌤 Погода"_q,
+			u"При запуске — погода в твоём городе и пожелание хорошего дня"_q,
+			[](auto c) { ShowWeatherBox(c); },
 		},
 		{
 			u"twitch"_q,
