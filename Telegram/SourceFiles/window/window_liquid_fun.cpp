@@ -324,9 +324,13 @@ void DrawOverlay::keyPressEvent(QKeyEvent *e) {
 }
 
 [[nodiscard]] DrawOverlay *FindOverlay(not_null<QWidget*> window) {
-	return window->findChild<DrawOverlay*>(
-		QString(),
-		Qt::FindDirectChildrenOnly);
+	// findChild() needs Q_OBJECT, these classes have none.
+	for (const auto child : window->children()) {
+		if (const auto overlay = dynamic_cast<DrawOverlay*>(child)) {
+			return overlay;
+		}
+	}
+	return nullptr;
 }
 
 [[nodiscard]] not_null<DrawOverlay*> EnsureOverlay(
@@ -472,9 +476,12 @@ MantaCast::~MantaCast() {
 }
 
 MantaCast *MantaCast::Find(not_null<QWidget*> window) {
-	return window->findChild<MantaCast*>(
-		u"aglergramManta"_q,
-		Qt::FindDirectChildrenOnly);
+	for (const auto child : window->children()) {
+		if (const auto cast = dynamic_cast<MantaCast*>(child)) {
+			return cast;
+		}
+	}
+	return nullptr;
 }
 
 void MantaCast::refresh() {
