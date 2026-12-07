@@ -658,7 +658,7 @@ void FindPlace(
 			done(std::nullopt);
 			return;
 		}
-		const auto first = list.front().toObject();
+		const auto first = list.at(0).toObject();
 		done(WeatherPlace{
 			first.value(u"name"_q).toString(),
 			first.value(u"latitude"_q).toDouble(),
@@ -775,7 +775,7 @@ void FetchWeather(
 		const auto daily = object.value(u"daily"_q).toObject();
 		const auto first = [&](const QString &key, double fallback) {
 			const auto list = daily.value(key).toArray();
-			return list.isEmpty() ? fallback : list.front().toDouble();
+			return list.isEmpty() ? fallback : list.at(0).toDouble();
 		};
 		const auto temperature = current.value(
 			u"temperature_2m"_q).toDouble();

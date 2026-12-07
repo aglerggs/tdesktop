@@ -155,7 +155,8 @@ void RememberFiles() {
 			+ QString::number(info.lastModified().toMSecsSinceEpoch())
 			+ ':'
 			+ expected;
-		if (checked.value(name) == stamp) {
+		const auto already = checked.find(name);
+		if (already != end(checked) && already->second == stamp) {
 			continue;
 		} else if (FileHash(info.absoluteFilePath()) != expected) {
 			return false;
