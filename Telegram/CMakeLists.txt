@@ -2730,6 +2730,9 @@ if (WIN32)
         target_link_libraries(Telegram PRIVATE desktop-app::win_directx_helper)
     endif()
 
+    # aglergram: the static QtNetwork pulls QDnsLookup, it needs dnsapi.
+    target_link_libraries(Telegram PRIVATE dnsapi)
+
     if (DESKTOP_APP_WIN7_BASELINE)
         # ANGLE loads d3dcompiler_47.dll from modules folder next to exe.
         if (build_win64)
