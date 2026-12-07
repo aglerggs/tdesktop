@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "window/window_liquid_features.h"
 #include "window/window_liquid_fun.h"
+#include "window/window_liquid_eggs.h"
 #include "window/window_liquid_updates.h"
 #include "window/window_liquid_convert.h"
 #include "window/window_liquid_trail.h"
@@ -315,6 +316,7 @@ struct Command {
 	QString title;
 	QString keywords;
 	Fn<void()> callback;
+	bool secret = false; // Shown only when its keywords are typed.
 };
 
 [[nodiscard]] std::vector<Command> Commands(
@@ -378,6 +380,23 @@ struct Command {
 	});
 	add(u"🌤 Погода"_q, u"weather погода город прогноз"_q, [=] {
 		ShowWeatherBox(controller);
+	});
+	const auto secret = [&](QString title, QString keywords, Fn<void()> done) {
+		result.push_back({
+			std::move(title),
+			std::move(keywords),
+			std::move(done),
+			true,
+		});
+	};
+	secret(u"🛩 Do a barrel roll!"_q, u"do a barrel roll бочка"_q, [=] {
+		DoBarrelRoll(controller);
+	});
+	secret(u"💀 Таймер Рошана"_q, u"roshan рошан аегис aegis"_q, [=] {
+		RoshanTimer(controller, false);
+	});
+	secret(u"🔁 Рошан убит снова"_q, u"roshan рошан reset сброс заново"_q, [=] {
+		RoshanTimer(controller, true);
 	});
 	add(u"✨ Свои команды"_q, u"commands команды точка kawaii"_q, [=] {
 		ShowTextCommandsBox(controller);
@@ -520,6 +539,7 @@ void StartExtras(not_null<SessionController*> controller) {
 	StartDaySummary(controller);
 	StartCursorTrail(controller);
 	StartFun(controller);
+	StartEggs(controller);
 
 	static auto started = false;
 	if (started) {
@@ -777,7 +797,11 @@ void ShowCommandPalette(not_null<SessionController*> controller) {
 			};
 			auto shown = 0;
 			for (const auto &command : *commands) {
-				if (Matches(command.title + ' ' + command.keywords, words)) {
+				const auto typed = words.join(' ');
+				if (command.secret
+					&& (typed.size() < 4 || !Matches(command.keywords, words))) {
+					continue;
+				} else if (Matches(command.title + ' ' + command.keywords, words)) {
 					addRow(command.title, command.callback);
 					if (++shown >= 8) {
 						break;

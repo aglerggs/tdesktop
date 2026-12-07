@@ -381,7 +381,10 @@ public:
 	explicit MantaCast(not_null<QWidget*> window);
 	~MantaCast();
 
-	[[nodiscard]] static bool Active(not_null<QWidget*> window);
+	[[nodiscard]] static MantaCast *Find(not_null<QWidget*> window);
+	[[nodiscard]] crl::time remaining() const {
+		return std::max(_started + kMantaDuration - crl::now(), crl::time(0));
+	}
 
 private:
 	void refresh();
@@ -392,6 +395,7 @@ private:
 	std::array<QPointer<Illusion>, 2> _illusions;
 	std::array<QRect, 2> _targets;
 	QRect _start;
+	crl::time _started = 0;
 	bool _scaled = false;
 	Ui::Animations::Simple _split;
 	Ui::Animations::Simple _fade;
@@ -406,6 +410,7 @@ MantaCast::MantaCast(not_null<QWidget*> window)
 , _refresh([=] { refresh(); })
 , _end([=] { dispel(); }) {
 	setObjectName(u"aglergramManta"_q);
+	_started = crl::now();
 	_start = window->geometry();
 	const auto screen = window->screen();
 	const auto available = screen
@@ -466,10 +471,10 @@ MantaCast::~MantaCast() {
 	}
 }
 
-bool MantaCast::Active(not_null<QWidget*> window) {
+MantaCast *MantaCast::Find(not_null<QWidget*> window) {
 	return window->findChild<MantaCast*>(
 		u"aglergramManta"_q,
-		Qt::FindDirectChildrenOnly) != nullptr;
+		Qt::FindDirectChildrenOnly);
 }
 
 void MantaCast::refresh() {
@@ -886,7 +891,12 @@ void ClearDrawing(not_null<SessionController*> controller) {
 
 void CastManta(not_null<SessionController*> controller) {
 	const auto window = controller->widget();
-	if (MantaCast::Active(window.get())) {
+	if (const auto active = MantaCast::Find(window.get())) {
+		// Like the item in the game: pressed again while it is active.
+		const auto seconds = (active->remaining() + 999) / 1000;
+		controller->showToast(u"⏳ Предмет перезаряжается ("_q
+			+ QString::number(seconds)
+			+ u" с)"_q);
 		return;
 	} else if (window->isMinimized() || !window->isVisible()) {
 		return;

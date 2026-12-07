@@ -71,6 +71,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_controller.h"
 #include "window/window_main_menu_helpers.h"
 #include "window/window_liquid_fun.h"
+#include "window/window_liquid_eggs.h"
 #include "window/window_liquid_plugins.h"
 #include "window/window_peer_menu.h"
 #include "window/window_session_controller.h"
@@ -627,6 +628,7 @@ void MainMenu::setupArchive() {
 void MainMenu::setupUserpicButton() {
 	_userpicButton->setClickedCallback([=] { toggleAccounts(); });
 	_userpicButton->show();
+	Window::Liquid::TrackUserpicClicks(_userpicButton.data());
 }
 
 void MainMenu::toggleAccounts() {
